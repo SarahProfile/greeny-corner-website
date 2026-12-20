@@ -354,7 +354,7 @@ class PlantNameService
     private function askAi(string $prompt): ?string
     {
         $openRouterKey = env('OPENROUTER_API_KEY');
-        if ($openRouterKey) {
+        foreach ($openRouterKey ? config('services.openrouter.models') : [] as $model) {
             try {
                 $response = Http::timeout(20)
                     ->withHeaders([
@@ -363,7 +363,7 @@ class PlantNameService
                         'X-Title' => 'Greeny Corner',
                     ])
                     ->post(self::OPENROUTER_URL, [
-                        'model' => 'google/gemini-2.5-flash',
+                        'model' => $model,
                         'messages' => [['role' => 'user', 'content' => $prompt]],
                         // generous: reasoning tokens count toward this limit
                         'max_tokens' => 1000,
@@ -375,10 +375,10 @@ class PlantNameService
                         return $text;
                     }
                 } else {
-                    Log::warning('PlantNameService OpenRouter HTTP ' . $response->status());
+                    Log::warning("PlantNameService OpenRouter {$model} HTTP " . $response->status() . ', trying next model');
                 }
             } catch (\Throwable $e) {
-                Log::warning('PlantNameService OpenRouter failed: ' . $e->getMessage());
+                Log::warning("PlantNameService OpenRouter {$model} failed: " . $e->getMessage());
             }
         }
 

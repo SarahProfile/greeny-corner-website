@@ -15,10 +15,7 @@ use Illuminate\Support\Facades\Log;
 class GeminiService
 {
     private const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
-    // Falls through to the next model only on rate limits (429). google/gemini-flash-1.5 and
-    // google/gemini-2.0-flash-lite:free were retired from OpenRouter's catalog (Gemini moved to
-    // the 3.x line) — kept current 2026-09-22.
-    private const MODELS = ['google/gemini-2.5-flash', 'google/gemini-2.5-flash-lite', 'google/gemma-4-31b-it:free'];
+    // Model list: config/services.php (openrouter.models). Any failure falls through to the next model.
     // Zero-cost model tried first for low-stakes content (e.g. plant symbolism). The caller
     // (PlantController::getPlantMeaning) falls back to complete()'s cheap paid models when this
     // is rate-limited, so a busy free tier no longer means "try again" for the user — that's an
@@ -39,7 +36,7 @@ class GeminiService
      */
     public function complete(string $prompt, int $maxTokens = 8000): ?string
     {
-        foreach (self::MODELS as $model) {
+        foreach (config('services.openrouter.models') as $model) {
             try {
                 $response = Http::timeout(60)
                     ->withHeaders([
@@ -54,22 +51,24 @@ class GeminiService
                         'temperature' => 0.4,
                     ]);
             } catch (\Throwable $e) {
-                Log::error('OpenRouter call failed: ' . $e->getMessage());
-                return null;
-            }
-
-            if ($response->status() === 429) {
-                Log::warning("OpenRouter model {$model} rate limited, trying next model");
+                Log::warning("OpenRouter model {$model} call failed, trying next model: " . $e->getMessage());
                 continue;
             }
-            if (!$response->successful()) {
-                Log::error('OpenRouter request failed', ['status' => $response->status(), 'body' => substr($response->body(), 0, 300)]);
-                return null;
+
+            // 404 (model retired), 429 (rate limit), 5xx (provider down), etc. — try the next model
+            if (!$response->successful() || $response->json('error')) {
+                Log::warning("OpenRouter model {$model} failed, trying next model", ['status' => $response->status(), 'body' => substr($response->body(), 0, 300)]);
+                continue;
             }
 
             $text = trim((string) $response->json('choices.0.message.content'));
-            return $text !== '' ? $text : null;
+            if ($text !== '') {
+                return $text;
+            }
+            Log::warning("OpenRouter model {$model} returned empty text, trying next model");
         }
+
+        Log::error('OpenRouter: every model failed', ['models' => config('services.openrouter.models')]);
 
         return null;
     }

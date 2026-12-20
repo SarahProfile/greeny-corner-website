@@ -4691,9 +4691,8 @@ class PlantController extends Controller
      */
     private function callOpenRouterWithFallback(array $payload, string $apiKey, int $timeout = 20): ?array
     {
-        // google/gemini-flash-1.5 and google/gemini-2.0-flash-lite:free were retired from
-        // OpenRouter's catalog (Gemini moved to the 3.x line) — kept current 2026-09-22.
-        $models = ['google/gemini-2.5-flash', 'google/gemini-2.5-flash-lite', 'google/gemma-4-31b-it:free'];
+        // Model list lives in config/services.php (openrouter.models); any failure tries the next model.
+        $models = config('services.openrouter.models');
 
         foreach ($models as $model) {
             $payload['model'] = $model;
@@ -4707,29 +4706,22 @@ class PlantController extends Controller
                     ])
                     ->post('https://openrouter.ai/api/v1/chat/completions', $payload);
             } catch (\Throwable $e) {
-                \Log::warning("OpenRouter model {$model} request failed: " . $e->getMessage());
-                break;
-            }
-
-            // 429 = rate limit / quota exceeded — try next model
-            if ($response->status() === 429) {
-                \Log::warning("OpenRouter model {$model} rate limited, trying fallback.");
+                \Log::warning("OpenRouter model {$model} request failed, trying next model: " . $e->getMessage());
                 continue;
             }
 
             if ($response->status() === 200 && $response->body()) {
                 $decoded = $response->json();
-                // Check for API-level rate limit inside the response body
-                if (isset($decoded['error']['code']) && $decoded['error']['code'] === 429) {
-                    \Log::warning("OpenRouter model {$model} quota error in body, trying fallback.");
+                // OpenRouter can report a provider error inside a 200 body
+                if (isset($decoded['error'])) {
+                    \Log::warning("OpenRouter model {$model} error in body, trying next model", ['error' => $decoded['error']['message'] ?? $decoded['error']]);
                     continue;
                 }
                 return $decoded;
             }
 
-            // Other errors — don't retry with fallback
-            \Log::warning("OpenRouter model {$model} returned HTTP " . $response->status());
-            break;
+            // 404 (model retired), 429 (rate limit), 5xx (provider down), etc. — try the next model
+            \Log::warning("OpenRouter model {$model} returned HTTP {$response->status()}, trying next model", ['body' => substr($response->body(), 0, 300)]);
         }
 
         return null;

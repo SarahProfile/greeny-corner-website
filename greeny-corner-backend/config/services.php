@@ -50,4 +50,15 @@ return [
         'credentials_path' => env('FIREBASE_CREDENTIALS_PATH'),
     ],
 
+    // Vision/text models tried in order through OpenRouter. A model that errors for any reason
+    // (retired = 404, rate limit = 429, provider down = 5xx) falls through to the next one, so a
+    // retirement like google/gemini-2.5-flash (gone 2026-12-03) no longer breaks every AI feature.
+    // Override without a deploy: OPENROUTER_MODELS="a,b,c" in laravel.env.
+    'openrouter' => [
+        'models' => array_values(array_filter(array_map('trim', explode(',', env(
+            'OPENROUTER_MODELS',
+            'google/gemini-3.6-flash,google/gemini-3.5-flash-lite,google/gemini-2.5-flash-lite,google/gemma-4-31b-it:free'
+        ))))),
+    ],
+
 ];
