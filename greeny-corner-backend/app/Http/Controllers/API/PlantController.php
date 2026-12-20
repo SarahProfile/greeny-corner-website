@@ -43,14 +43,16 @@ class PlantController extends Controller
             }
         }
 
-        // Translate plant data if language is not English
+        // Translate plant data if language is not English. Cached translations only: the list must
+        // never wait on the AI; uncached strings are translated in the background (greeny-worker).
         if ($language !== 'en') {
             $plants = $plants->map(function ($plant) use ($language) {
                 if ($plant->api_data) {
-                    $plant->api_data = $this->translationService->translatePlantData($plant->api_data, $language);
+                    $plant->api_data = $this->translationService->translatePlantDataCachedOnly($plant->api_data, $language);
                 }
                 return $plant;
             });
+            $this->translationService->queueMissing($language);
         }
 
         return response()->json($plants);
@@ -192,9 +194,10 @@ class PlantController extends Controller
         $this->ensureFertilizingSchedule($plant);
         $this->fixPlantNameIfScientific($plant);
 
-        // Translate plant data if language is not English
+        // Translate plant data if language is not English (cached only; see index())
         if ($language !== 'en' && $plant->api_data) {
-            $plant->api_data = $this->translationService->translatePlantData($plant->api_data, $language);
+            $plant->api_data = $this->translationService->translatePlantDataCachedOnly($plant->api_data, $language);
+            $this->translationService->queueMissing($language);
         }
 
         return response()->json($plant);

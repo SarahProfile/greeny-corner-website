@@ -9,6 +9,12 @@ class TranslationService
 {
     private GeminiService $gemini;
 
+    /** When true, translate() never calls the AI: a cache miss returns the original text and is recorded in $missing. */
+    private bool $cachedOnly = false;
+
+    /** Texts that had no cached translation during a cached-only pass, keyed by md5 so they are unique. */
+    private array $missing = [];
+
     /**
      * Create a new TranslationService instance.
      *
@@ -52,6 +58,11 @@ class TranslationService
         $cached = Cache::get($cacheKey);
         if ($cached !== null) {
             return $cached;
+        }
+
+        if ($this->cachedOnly) {
+            $this->missing[md5($text)] = $text;
+            return $text;
         }
 
         $langName = $targetLang === 'ar' ? 'Arabic' : $targetLang;
@@ -201,6 +212,49 @@ class TranslationService
         ]);
 
         return $translatedData;
+    }
+
+    /**
+     * Translate plant data using cached translations only, so a request never waits on the AI.
+     * Strings with no cached translation stay in English for now and are queued
+     * (App\Jobs\WarmTranslations, run by greeny-worker), so the next load shows them translated.
+     *
+     * Why: one plants-list request used to translate every uncached string synchronously, one AI call
+     * each. After the 2026-12-03..20 AI outage (nothing got cached) "My plants" hung until the app gave up.
+     */
+    public function translatePlantDataCachedOnly(array $plantData, string $targetLang = 'ar'): array
+    {
+        if ($targetLang === 'en') {
+            return $plantData;
+        }
+
+        $this->cachedOnly = true;
+        try {
+            return $this->translatePlantData($plantData, $targetLang);
+        } finally {
+            $this->cachedOnly = false;
+        }
+    }
+
+    /**
+     * Queue background translation for every string that missed the cache in cached-only passes.
+     * Each string is queued at most once per 10 minutes, so repeated list loads don't pile up jobs.
+     */
+    public function queueMissing(string $targetLang = 'ar'): int
+    {
+        $pending = [];
+        foreach ($this->missing as $hash => $text) {
+            if (Cache::add("translation_pending_{$targetLang}_{$hash}", 1, now()->addMinutes(10))) {
+                $pending[] = $text;
+            }
+        }
+        $this->missing = [];
+
+        foreach (array_chunk($pending, 25) as $chunk) {
+            \App\Jobs\WarmTranslations::dispatch($chunk, $targetLang);
+        }
+
+        return count($pending);
     }
 
     /**
