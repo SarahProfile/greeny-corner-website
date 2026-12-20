@@ -4746,7 +4746,43 @@ class PlantController extends Controller
             $mimeType = 'image/jpeg';
 
             // Request both languages in one call to avoid double API cost
-            $prompt = "Analyze this {$plantName} plant image for health. Respond ONLY with valid JSON, no markdown:\n{\"health_status\":\"healthy|sick|needs_care|dying\",\"health_notes_en\":\"brief description in English, or null if healthy\",\"health_notes_ar\":\"نفس الوصف باللغة العربية، أو null إذا كانت النبتة بصحة جيدة\"}";
+            // The old one-line prompt ("analyze for health") judged the overall look and missed small
+            // pests: a Pothos with three white mealybug-like dots came back as "leaves look vibrant,
+            // remove one dry leaf" (reported 2026-12-20). Pests are now checked first and explicitly.
+            $prompt = <<<PROMPT
+You are an expert plant pathologist and entomologist. Inspect this photo of a {$plantName} closely,
+leaf by leaf: upper surfaces, any visible undersides, leaf joints (nodes), stems and the soil surface.
+
+Check in this order:
+1. Pests. Small pests can be just 1-3 tiny spots, so look closely, but report only what is really in the photo:
+   - white cottony dots or fluffy clusters, often in leaf joints or along veins = mealybugs
+   - small round or oval bumps (white, tan or brown) stuck to leaves or stems = scale insects
+   - fine webbing, pale speckling/stippling = spider mites
+   - tiny green/black/white insects in groups = aphids or whiteflies; silvery streaks with black dots = thrips
+   White dots on leaves or stems are hard to tell apart from water drops in a photo. A missed pest
+   spreads to every plant nearby, while a false alarm costs the owner one quick check, so: unless
+   you are certain a white dot is NOT a pest, report it as "possible mealybugs" and tell the owner
+   how to check: wipe it with a tissue; water wipes clean, while mealybugs are fuzzy or waxy, leave
+   a white smear and often hide in leaf joints and under leaves. Never call such dots "water
+   droplets" or "reflections" as a conclusion.
+   This applies only to distinct white dots you can actually see on a leaf or stem in this photo
+   (say which leaf). Soil specks, seed coats, perlite and pale stems are not pests. Do not guess: if
+   you see no such dots and no insects, do not mention pests at all.
+2. Disease: leaf spots, rings, mould or mildew, rust, rot at the base, black or mushy areas.
+3. Care problems: yellowing, brown or crispy tips, dry leaves, wilting, leggy growth, sunburn.
+
+Rules:
+- If a pest is clearly visible, health_status must be "sick". If a pest is only possible (e.g. white
+  dots you cannot rule out), health_status must be at least "needs_care", never "healthy".
+- Whenever a pest is visible or possible, name it first,
+  say where on the plant it is, and give the first treatment step (e.g. dab with a cotton swab dipped
+  in 70% rubbing alcohol, isolate the plant, check again in a week). Mention other issues after that.
+- Use "healthy" only if you see no pest, no disease and no care problem.
+- Keep each note to 2-3 short sentences.
+
+Respond ONLY with valid JSON, no markdown:
+{"health_status":"healthy|sick|needs_care|dying","health_notes_en":"brief description in English, or null if healthy","health_notes_ar":"نفس الوصف باللغة العربية، أو null إذا كانت النبتة بصحة جيدة"}
+PROMPT;
 
             $decoded = $this->callOpenRouterWithFallback([
                 'messages' => [[
